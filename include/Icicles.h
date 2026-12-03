@@ -15,6 +15,7 @@ enum DripState {
 
 class Drip : public Animation {
     friend class Icicle;
+    friend class Icicles;
 
     uint pos;
 
@@ -34,6 +35,15 @@ class Drip : public Animation {
 
     float speed;
 
+    /// @brief Where the drip lands: how many pixels from the end it falls
+    /// towards. 0 is the very end of the strip.
+    int bottom = 0;
+
+    /// @brief Whether this fall has reached the bottom yet, and whether it
+    /// did on the latest step.
+    bool landed = false;
+    bool justLanded = false;
+
    public:
     /// @brief Constructor for a drip animation.
     /// @param canvas The canvas where we'll be drawing.
@@ -47,6 +57,11 @@ class Drip : public Animation {
     void init() override;
 
     void setPos(uint pos);
+
+    /// @brief Sets where the drip lands, in pixels from the end it falls
+    /// towards. It disappears there instead of running off the end. Only
+    /// drips falling LEFT or DOWN (towards pixel 0) land and splash.
+    void setBottom(int bottom) { this->bottom = bottom; }
 
     /// @brief Steps the animation forward one frame.
     /// @return True if the animation is still running, false if it's done.
@@ -66,6 +81,11 @@ class Icicle : public Animation {
     Direction direction = LEFT;
 
     Drip* drip;
+
+    /// @brief When this icicle's latest drop landed, for its splash, and
+    /// whether that splash is still going.
+    uint64_t splashUs = 0;
+    bool splashing = false;
 
    public:
     /// @brief Constructor for an icicle animation.
@@ -95,6 +115,24 @@ class Icicles : public Animation {
     /// @brief The array of icicles.
     Icicle** icicles;
 
+    /// @brief Where the drops land on each row (or column), in pixels from
+    /// the end they fall towards, and how many entries that has. Rows past
+    /// the end of the table use defaultBottom. Belongs to the caller.
+    const uint16_t* bottoms = nullptr;
+    uint numBottoms = 0;
+    uint defaultBottom = 0;
+
+    /// @brief How many rows to each side a splash reaches. 0 turns splashes
+    /// off.
+    uint splashReach = 3;
+
+    /// @brief Our own clock, for the splashes, in case nobody gives us one.
+    uint64_t clockUs = 0;
+
+    uint bottomFor(int row);
+    void drawSplash(Icicle* icicle);
+    void glow(int across, uint8_t level);
+
    public:
     /// @brief Constructor for an icicles animation.
     /// @param canvas The canvas where we'll be drawing.
@@ -112,5 +150,20 @@ class Icicles : public Animation {
     void init() override;
 
     bool step() override;
+
+    /// @brief Sets where the drops land on every row: this many pixels up
+    /// from the end they fall towards (pixel 0 of each strand on a tree).
+    void setBottom(uint bottom);
+
+    /// @brief Sets where the drops land row by row, for a tree whose strands
+    /// meet the ground at different heights. bottoms[row] is that row's
+    /// landing pixel, counted from the end the drops fall towards; rows from
+    /// count on use the setBottom() value. The table stays yours and has to
+    /// outlive the animation.
+    void setBottoms(const uint16_t* bottoms, uint count);
+
+    /// @brief How many rows to each side a drop's splash spreads, fading as
+    /// it goes. 0 turns splashes off. The default is 3.
+    void setSplashReach(uint reach) { splashReach = reach; }
 };
 #endif
