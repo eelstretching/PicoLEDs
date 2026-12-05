@@ -25,11 +25,14 @@ void Drip::init() {
     }
     state = DRIPPING;
     speed = 0.01;
+    landed = false;
+    justLanded = false;
 }
 
 void Drip::setPos(uint pos) { this->pos = pos; }
 
 bool Drip::step() {
+    justLanded = false;
     switch (state) {
         case DRIPPING:
 
@@ -84,15 +87,25 @@ bool Drip::step() {
             switch (direction) {
                 case LEFT:
                     //
-                    // The drip should fall until the tail disappears.
-                    if (dp < -tailLen) {
+                    // The drip falls until its tail has gone into the
+                    // bottom, and splashes when its head gets there.
+                    if (dp < bottom - tailLen) {
                         state = DRIPPING;
                         init();
                         return true;
                     }
-                    canvas->set(dp, pos, colorMap->getColor(0));
+                    if (!landed && dp <= bottom) {
+                        landed = true;
+                        justLanded = true;
+                    }
+                    if (dp >= bottom) {
+                        canvas->set(dp, pos, colorMap->getColor(0));
+                    }
                     for (int i = 0; i < tailLen; i++) {
-                        canvas->set(dp + i + 1, pos, colorMap->getColor(i + 1));
+                        if (dp + i + 1 >= bottom) {
+                            canvas->set(dp + i + 1, pos,
+                                        colorMap->getColor(i + 1));
+                        }
                     }
                     break;
                 case RIGHT:
@@ -118,9 +131,10 @@ bool Drip::step() {
                     }
                     break;
                 case DOWN:
-                    if (dp < 0) {
+                    if (dp < bottom) {
                         state = DRIPPING;
                         init();
+                        justLanded = true;
                         return true;
                     }
                     canvas->set(pos, dp, colorMap->getColor(0));
@@ -169,7 +183,10 @@ void Icicle::setPos(uint pos) {
     drip->setPos(pos);
 }
 
-void Icicle::init() { drip->init(); }
+void Icicle::init() {
+    drip->init();
+    splashing = false;
+}
 
 bool Icicle::step() {
     //
@@ -244,8 +261,10 @@ void Icicles::init() {
             }
         }
         icicles[i]->setPos(pos);
+        icicles[i]->drip->setBottom(bottomFor(pos));
         icicles[i]->init();
     }
+    clockUs = 0;
 }
 
 Icicles::~Icicles() {
@@ -255,10 +274,125 @@ Icicles::~Icicles() {
     delete[] icicles;
 }
 
+//
+// The splash: when a drop lands, a little glow runs out sideways along the
+// bottom to the rows on either side, a row every SPLASH_SPREAD_US, each a bit
+// dimmer than the last, and each fading away over SPLASH_FADE_US.
+#define SPLASH_SPREAD_US 70000
+#define SPLASH_FADE_US 400000
+// How bright the splash is where the drop lands, and how much of that each
+// row further out gets (out of 256).
+#define SPLASH_PEAK 255
+#define SPLASH_FALLOFF 140
+
 bool Icicles::step() {
+    //
+    // The splashes go by the clock. The Animator gives us the time of each
+    // frame; without one, count steps.
+    if (nowUs != 0) {
+        clockUs = elapsedUs();
+    } else {
+        clockUs += 1000000 / (fps ? fps : 30);
+    }
+
     canvas->clear();
     for (uint i = 0; i < numIcicles; i++) {
         icicles[i]->step();
+        if (icicles[i]->drip->justLanded && splashReach > 0) {
+            icicles[i]->splashUs = clockUs;
+            icicles[i]->splashing = true;
+        }
+    }
+
+    //
+    // Splashes go on top of everything, so a drop falling through one in the
+    // next row isn't hidden by it.
+    for (uint i = 0; i < numIcicles; i++) {
+        if (icicles[i]->splashing) {
+            drawSplash(icicles[i]);
+        }
     }
     return true;
+}
+
+void Icicles::drawSplash(Icicle* icicle) {
+    uint64_t t = clockUs - icicle->splashUs;
+    if (t >= (uint64_t)splashReach * SPLASH_SPREAD_US + SPLASH_FADE_US) {
+        icicle->splashing = false;
+        return;
+    }
+    uint32_t peak = SPLASH_PEAK;
+    for (uint d = 0; d <= splashReach; d++) {
+        uint64_t startUs = (uint64_t)d * SPLASH_SPREAD_US;
+        if (t < startUs) {
+            break;
+        }
+        uint64_t age = t - startUs;
+        if (age < SPLASH_FADE_US) {
+            //
+            // Fade out on a curve: quick at first, then gently.
+            uint32_t left = (uint32_t)((SPLASH_FADE_US - age) * 255 /
+                                       SPLASH_FADE_US);
+            uint8_t level = (uint8_t)(peak * left * left / (255 * 255));
+            int row = (int)icicle->pos;
+            glow(row - (int)d, level);
+            if (d > 0) {
+                glow(row + (int)d, level);
+            }
+        }
+        peak = peak * SPLASH_FALLOFF / 256;
+    }
+}
+
+void Icicles::glow(int across, uint8_t level) {
+    if (level == 0 || across < 0) {
+        return;
+    }
+    Icicle* icicle = icicles[0];
+    int along = (int)bottomFor(across);
+    int x, y;
+    switch (icicle->direction) {
+        case LEFT:
+            x = along;
+            y = across;
+            break;
+        case DOWN:
+            x = across;
+            y = along;
+            break;
+        default:
+            return;
+    }
+    if (x >= (int)canvas->getWidth() || y >= (int)canvas->getHeight()) {
+        return;
+    }
+    RGB c = colorMap->getColor(0);
+    c.nscale8_video(level);
+    //
+    // Never darken what's already there.
+    const RGB& was = canvas->get(x, y);
+    c.r = c.r > was.r ? c.r : was.r;
+    c.g = c.g > was.g ? c.g : was.g;
+    c.b = c.b > was.b ? c.b : was.b;
+    canvas->set(x, y, c);
+}
+
+uint Icicles::bottomFor(int row) {
+    if (bottoms != nullptr && row >= 0 && (uint)row < numBottoms) {
+        return bottoms[row];
+    }
+    return defaultBottom;
+}
+
+void Icicles::setBottom(uint bottom) {
+    defaultBottom = bottom;
+    for (uint i = 0; i < numIcicles; i++) {
+        icicles[i]->drip->setBottom(bottomFor(icicles[i]->pos));
+    }
+}
+
+void Icicles::setBottoms(const uint16_t* bottoms, uint count) {
+    this->bottoms = bottoms;
+    numBottoms = count;
+    setBottom(defaultBottom);
 }
