@@ -60,3 +60,4 @@ build-sim/
 
 # Processor board build (CMakePresets.json)
 build-pb/
+build-bb/

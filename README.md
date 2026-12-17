@@ -58,6 +58,20 @@ board:
 The rest of the examples build for the processor board too, but were written for a Pico on the
 perfboard, so check their pins first.
 
+## Building for the budget board
+
+The budget board (a Pico 2 W carrier with 16 outputs on GP0-15) works the same way, with
+`led-budget-board/` checked out next to PicoLEDs, the `budget-board` preset and `build-bb/`:
+
+```sh
+cmake --preset budget-board
+ninja -C build-bb StripTest
+picotool load -f -x build-bb/examples/StripTest/StripTest.uf2
+```
+
+`StripTest` runs on all 16 outputs there. The budget board's own test firmware (`all_strands`,
+`strand_order`) lives in the led-budget-board repo.
+
 ## Building for the Pico 2 W
 
 ```sh
