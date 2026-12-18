@@ -69,7 +69,9 @@ ninja -C build-bb StripTest
 picotool load -f -x build-bb/examples/StripTest/StripTest.uf2
 ```
 
-`StripTest` runs on all 16 outputs there. The budget board's own test firmware (`all_strands`,
+`StripTest` runs on all 16 outputs there. `IndoorTree` runs three strands of 400 on GP0-2 (J2 data
+1-3) with the star, if any, on GP3 (`ninja -C build-bb IndoorTree`); type `?` in tio for its
+controls. The budget board's own test firmware (`all_strands`,
 `strand_order`) lives in the led-budget-board repo.
 
 ## Building for the Pico 2 W
