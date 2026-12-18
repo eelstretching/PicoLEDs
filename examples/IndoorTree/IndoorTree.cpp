@@ -1,7 +1,8 @@
 //
-// Traditional Christmas lights for a real tree indoors: four or five strands
-// of 200 pixels wound on the tree, run by a Pico 2 W through an output
-// (bank) board.
+// Traditional Christmas lights for a real tree indoors: a few strands of seed
+// pixels wound on the tree, run by a Pico 2 W, either on the LED budget board
+// (three strands of 400) or wired to an output (bank) board (five strands of
+// 200).
 //
 // The show goes round, slowly, through warm white and old-fashioned
 // multicolor (red, green, blue, orange, yellow) in the patterns an old light
@@ -11,7 +12,17 @@
 // half an hour, and steady warm white and steady multicolor get the longest
 // turns.
 //
-// Wiring is the same as BankTest (Pico 2 W GPIO -> ribbon pin -> output):
+// On the budget board (PICO_BOARD=led_budget_board, the budget-board preset)
+// the strands are on the first outputs of J2, and the star, if there is one,
+// on the output after them:
+//
+//   GP0 -> J2 data 1 -> output 1
+//   GP1 -> J2 data 2 -> output 2
+//   GP2 -> J2 data 3 -> output 3
+//   GP3 -> J2 data 4 -> output 4, the star on top (see IndoorStar.h)
+//
+// On a bare Pico 2 W the wiring is the same as BankTest (Pico 2 W GPIO ->
+// ribbon pin -> output):
 //
 //   GP2 (pin 4)  -> ribbon 2  -> output 1
 //   GP3 (pin 5)  -> ribbon 4  -> output 2
@@ -25,7 +36,10 @@
 // works with four strands too.
 //
 // Progress is printed on USB serial (and UART0), and the Pico's LED blinks
-// once a second as a heartbeat.
+// once a second as a heartbeat. Type ? on the serial port (tio) for the
+// controls: + and - for brightness, n and p to skip to the next or previous
+// pattern, l to list them.
+
 #include <vector>
 
 #include "Animator.h"
@@ -39,11 +53,32 @@
 #include "pico/cyw43_arch.h"
 #include "pico/printf.h"
 #include "pico/stdio.h"
+#include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 
+//
+// Any of these can be overridden from CMake (-DNUM_STRANDS=4 and so on).
+#ifdef LED_BUDGET_BOARD
+#ifndef NUM_STRANDS
+#define NUM_STRANDS 3
+#endif
+#ifndef START_PIN
+#define START_PIN 0
+#endif
+#ifndef STRAND_LEN
+#define STRAND_LEN 400
+#endif
+#else
+#ifndef NUM_STRANDS
 #define NUM_STRANDS 5
+#endif
+#ifndef START_PIN
 #define START_PIN 2
+#endif
+#ifndef STRAND_LEN
 #define STRAND_LEN 200
+#endif
+#endif
 //
 // The seed pixel star on top of the tree, on its own output after the
 // strands. Set STAR_PIN to -1 if there's no star.
@@ -53,7 +88,11 @@
 //
 // Out of 255. Seed pixels are bright, and this is a living room: 40 is a
 // cozy glow, and keeps five strands to tens of watts even at full white.
+// + and - on the serial port change it by BRIGHTNESS_STEP while it runs.
+#ifndef BRIGHTNESS
 #define BRIGHTNESS 40
+#endif
+#define BRIGHTNESS_STEP 8
 //
 // How long each pattern fades in from the one before.
 #define FADE_MS 4000
@@ -70,11 +109,31 @@ class IndoorAnimator : public Animator {
    public:
     IndoorAnimator(Canvas* canvas) : Animator(canvas) {}
     void animationChanged() override {
-        printf("Now showing %s\n", animations[pos]->getName());
+        printf("Now showing %d: %s\n", pos + 1, animations[pos]->getName());
+    }
+    //
+    // Cuts the current pattern short and starts the one `by` places along
+    // (negative goes back), fading in from what's showing now.
+    void skip(int by) {
+        int n = (int)animations.size();
+        if (n == 0) {
+            return;
+        }
+        animations[pos]->finish();
+        pos = ((pos + by) % n + n) % n;
+        animationChanged();
+        uint64_t now = clockUs();
+        startAnimation(animations[pos], now - now % usPerFrame + usPerFrame);
+    }
+    void list() {
+        for (int i = 0; i < (int)animations.size(); i++) {
+            printf("%c %2d: %s\n", i == pos ? '>' : ' ', i + 1,
+                   animations[i]->getName());
+        }
     }
 };
 
-static Animator* show;
+static IndoorAnimator* show;
 static std::vector<Animation*> keep;
 
 //
@@ -87,8 +146,78 @@ static void add(Animation* a, const char* name, int ms) {
     show->addTimed(f, ms);
 }
 
+static void help(Canvas* canvas) {
+    printf(
+        "IndoorTree controls:\n"
+        "  + / -     brightness up / down by %d (now %d, boot %d)\n"
+        "  n / space next pattern\n"
+        "  p         previous pattern\n"
+        "  l         list the patterns\n"
+        "  s         stats\n"
+        "  ?         this help\n",
+        BRIGHTNESS_STEP, canvas->getBrightness(), BRIGHTNESS);
+}
+
+static void setBrightness(Canvas* canvas, int b) {
+    if (b < 1) {
+        b = 1;
+    }
+    if (b > 255) {
+        b = 255;
+    }
+    canvas->setBrightness((uint8_t)b);
+    printf("Brightness %d\n", b);
+}
+
+//
+// Handles whatever's been typed on the serial port, without blocking.
+static void pollSerial(Canvas* canvas) {
+    int c;
+    while ((c = getchar_timeout_us(0)) != PICO_ERROR_TIMEOUT) {
+        int b = canvas->getBrightness();
+        switch (c) {
+            case '+':
+            case '=':
+                setBrightness(canvas, b < BRIGHTNESS_STEP
+                                          ? BRIGHTNESS_STEP
+                                          : b + BRIGHTNESS_STEP);
+                break;
+            case '-':
+            case '_':
+                setBrightness(canvas, b - BRIGHTNESS_STEP);
+                break;
+            case 'n':
+            case ' ':
+                show->skip(1);
+                break;
+            case 'p':
+                show->skip(-1);
+                break;
+            case 'l':
+                show->list();
+                break;
+            case 's':
+                printf("Brightness %d\n", b);
+                show->printStats();
+                break;
+            case '?':
+            case 'h':
+                help(canvas);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 int main() {
     stdio_init_all();
+    //
+    // Give the laptop a moment to open the USB serial port so the banner
+    // isn't lost, but don't hold the tree dark for long without one.
+    for (int i = 0; i < 20 && !stdio_usb_connected(); i++) {
+        sleep_ms(100);
+    }
     //
     // The cyw43 driver claims its PIO state machine first, so the renderer
     // can't take it.
@@ -171,6 +300,7 @@ int main() {
                IndoorStar::length(), (int)star->getPixels().size());
     }
 
+    help(&canvas);
     animator.init();
     bool ledOn = false;
     uint64_t nextBlink = 0;
@@ -181,6 +311,7 @@ int main() {
             star->draw(time_us_64());
         }
         animator.step();
+        pollSerial(&canvas);
         if (led && time_us_64() >= nextBlink) {
             ledOn = !ledOn;
             cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, ledOn);
