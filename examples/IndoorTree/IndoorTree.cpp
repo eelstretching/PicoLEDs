@@ -94,6 +94,14 @@
 #endif
 #define BRIGHTNESS_STEP 8
 //
+// Dithering keeps slow fades smooth at low brightness, but a channel worth
+// less than a step or two (the green in a dim red bulb) blinks instead, so
+// channels that scale below this many steps aren't dithered. d on the serial
+// port cycles through this, dithering everything, and no dithering.
+#ifndef DITHER_MIN
+#define DITHER_MIN 4
+#endif
+//
 // How long each pattern fades in from the one before.
 #define FADE_MS 4000
 
@@ -153,9 +161,34 @@ static void help(Canvas* canvas) {
         "  n / space next pattern\n"
         "  p         previous pattern\n"
         "  l         list the patterns\n"
+        "  d         dithering: low channels not dithered (boot) / all / off\n"
         "  s         stats\n"
         "  ?         this help\n",
         BRIGHTNESS_STEP, canvas->getBrightness(), BRIGHTNESS);
+}
+
+static void printDithering(Renderer* r) {
+    if (!r->getDithering()) {
+        printf("Dithering off\n");
+    } else if (r->getDitherMin() > 0) {
+        printf("Dithering on, except channels under %d\n", r->getDitherMin());
+    } else {
+        printf("Dithering on, every channel\n");
+    }
+}
+
+//
+// Steps through: dithering with the minimum, dithering everything, off.
+static void cycleDithering(Renderer* r) {
+    if (!r->getDithering()) {
+        r->setDithering(true);
+        r->setDitherMin(DITHER_MIN);
+    } else if (r->getDitherMin() > 0) {
+        r->setDitherMin(0);
+    } else {
+        r->setDithering(false);
+    }
+    printDithering(r);
 }
 
 static void setBrightness(Canvas* canvas, int b) {
@@ -196,8 +229,12 @@ static void pollSerial(Canvas* canvas) {
             case 'l':
                 show->list();
                 break;
+            case 'd':
+                cycleDithering(canvas->getRenderer());
+                break;
             case 's':
                 printf("Brightness %d\n", b);
+                printDithering(canvas->getRenderer());
                 show->printStats();
                 break;
             case '?':
@@ -246,6 +283,7 @@ int main() {
     //
     // Smooth slow fades at low brightness.
     canvas.setDithering(true);
+    canvas.getRenderer()->setDitherMin(DITHER_MIN);
     canvas.setup();
     canvas.clear();
     canvas.show();
@@ -285,8 +323,15 @@ int main() {
     c9->setBackground(RGB(12, 5, 1));
     add(c9, "C9 twinkle", MINUTES(3));
 
-    add(new ClassicLights(&canvas, redGreen, ClassicMode::SLOW_CHASE),
-        "Red-green chase", MINUTES(2));
+    //
+    // Quicker and deeper than SLOW_CHASE's default (4 s round, never below
+    // 40), which on a tree reads as fading rather than moving: the lit bulbs
+    // step one along every half second.
+    ClassicLights* chase =
+        new ClassicLights(&canvas, redGreen, ClassicMode::SLOW_CHASE);
+    chase->setPeriodMs(2000);
+    chase->setFloor(8);
+    add(chase, "Red-green chase", MINUTES(2));
 
     TwinkleFox* fairy = new TwinkleFox(&canvas, 2, 7, 600);
     fairy->addPalette(FairyLightPalette);

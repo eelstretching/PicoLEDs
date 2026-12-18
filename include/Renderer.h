@@ -90,6 +90,10 @@ class Renderer {
     // @brief Whether we're doing temporal dithering when scaling by brightness.
     bool dithering = false;
 
+    // @brief Channels that scale to less than this many steps aren't
+    // dithered. See setDitherMin().
+    uint8_t ditherMin = 0;
+
     // @brief For each strip (in the same order as strips), the per-pixel,
     // per-channel remainder left over from the last brightness scaling. Only
     // allocated when dithering is on.
@@ -125,6 +129,16 @@ class Renderer {
 
     bool getDithering() { return dithering; };
 
+    /// @brief Stops dithering channels that scale to fewer than min steps
+    /// (out of 255) after brightness. Dithering a channel that's only worth a
+    /// fraction of a step turns it on for one render in several, and at the
+    /// tens of renders a second long strips get, that's a visible blink: the
+    /// green in a dim red bulb, say. Below min the channel is just scaled, as
+    /// with dithering off. 0, the default, dithers everything.
+    void setDitherMin(uint8_t min) { ditherMin = min; };
+
+    uint8_t getDitherMin() { return ditherMin; };
+
     // @brief Processes a pixel color based on the current brightness, returing
     // the uint32 that we need to output to the strip. This is the default
     // function that we'll use if we don't call render with something else.
@@ -148,7 +162,12 @@ class Renderer {
         if (c == 0) {
             return 0;
         }
-        uint16_t v = (uint16_t)c * (1 + (uint16_t)brightness) + err;
+        uint16_t scaled = (uint16_t)c * (1 + (uint16_t)brightness);
+        if ((scaled >> 8) < ditherMin) {
+            err = 0;
+            return scaled >> 8;
+        }
+        uint16_t v = scaled + err;
         err = v & 0xFF;
         return v >> 8;
     }
