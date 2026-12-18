@@ -16,7 +16,9 @@
 //
 // Any of these can be overridden from CMake. On the LED processor board
 // (PICO_BOARD=led_processor_board) the default is all 32 outputs, GPIO 0-31
-// (J5-J8), with seed pixels' red-green-blue color order.
+// (J5-J8), with seed pixels' red-green-blue color order. On the budget board
+// (PICO_BOARD=led_budget_board) it's all 16 outputs, GP0-15 (J2 + J3), same
+// color order.
 //
 // STRIP_LEN is how many pixels each strip lights at boot. Type a number and
 // press Enter on the USB serial port (tio) to light that many instead, up to
@@ -31,6 +33,16 @@
 #ifdef LED_PROCESSOR_BOARD
 #ifndef NUM_STRIPS
 #define NUM_STRIPS 32
+#endif
+#ifndef START_PIN
+#define START_PIN 0
+#endif
+#ifndef COLOR_ORDER
+#define COLOR_ORDER ColorOrder::ORGB
+#endif
+#elif defined(LED_BUDGET_BOARD)
+#ifndef NUM_STRIPS
+#define NUM_STRIPS 16
 #endif
 #ifndef START_PIN
 #define START_PIN 0

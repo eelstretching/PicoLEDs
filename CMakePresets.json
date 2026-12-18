@@ -26,10 +26,22 @@
         "PICO_BOARD": "led_processor_board",
         "PICO_BOARD_HEADER_DIRS": "${sourceDir}/../led-processor-board/firmware/boards"
       }
+    },
+    {
+      "name": "budget-board",
+      "displayName": "LED budget board",
+      "description": "Pico 2 W on the LED budget board, builds into build-bb/. Needs led-budget-board checked out next to PicoLEDs.",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build-bb",
+      "cacheVariables": {
+        "PICO_BOARD": "led_budget_board",
+        "PICO_BOARD_HEADER_DIRS": "${sourceDir}/../led-budget-board/firmware/boards"
+      }
     }
   ],
   "buildPresets": [
     { "name": "pico2_w", "displayName": "Pico 2 W", "configurePreset": "pico2_w" },
-    { "name": "processor-board", "displayName": "LED processor board", "configurePreset": "processor-board" }
+    { "name": "processor-board", "displayName": "LED processor board", "configurePreset": "processor-board" },
+    { "name": "budget-board", "displayName": "LED budget board", "configurePreset": "budget-board" }
   ]
 }
