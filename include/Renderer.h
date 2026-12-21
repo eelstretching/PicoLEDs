@@ -17,9 +17,10 @@
 
 /*
  * RES time. The original WS2812 and WS2811 datasheets say at least 50 us, but
- * newer parts (WS2812B-V5 and friends) want 280 us or more. We also start
- * timing when the DMA finishes, which is up to 8 bits (about 10 us) before the
- * PIO program has actually shifted the last of the data out of its FIFO.
+ * newer parts (WS2812B-V5 and friends) want 280 us or more. This is the time
+ * the line is held low after the last bit is out: the DMA finishes while the
+ * PIO program still has its FIFO and OSR to shift, so each PIOProgram adds
+ * its drainUs (see there) on top.
  */
 #define RESET_TIME_US (300)
 #define NUM_PARALLEL_PINS 8
@@ -56,6 +57,14 @@ class PIOProgram {
     uint64_t dma_start = 0;
     uint64_t dma_time = 0;
     alarm_id_t alarm = 0;
+    //
+    // How long the PIO program is still sending after the DMA finishes: a
+    // full joined TX FIFO (8 words) plus the OSR. For a single strip a word
+    // is a pixel, 24 bits, so that's 9 pixels, 270 us at 800 kHz -- nearly
+    // all of RESET_TIME_US, which left WS2811 bullets only ~30 us of reset
+    // between frames sent back to back (dithering re-sends) and they never
+    // latched. For a parallel program a word is 4 bit times, so 45 us.
+    uint32_t drainUs = 0;
     semaphore sem;
 };
 

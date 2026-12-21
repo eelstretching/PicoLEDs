@@ -65,7 +65,8 @@ static inline void __isr dma_complete_handler() {
             // at the end of the transfer, which will release the associated
             // semaphore.
             pioPrograms[i]->alarm = add_alarm_in_us(
-                RESET_TIME_US, reset_delay_complete, pioPrograms[i], true);
+                RESET_TIME_US + pioPrograms[i]->drainUs, reset_delay_complete,
+                pioPrograms[i], true);
             //
             // Drive the pins for the strips low now that the data has been
             // sent.
@@ -315,6 +316,10 @@ void Renderer::addPIOProgram(int startIndex, int startPin, int pinCount) {
     // being DMA'd. Most examples seem to do this, as I guess we can be
     // modifying the existing pixels while the last bunch are being
     // non-blockingly DMAed to the PIO block.
+    //
+    // 1.25 us a bit at 800 kHz; 9 words (8 in the joined FIFO and 1 in the
+    // OSR) of 24 bits for one strip, or of 4 bit times for a parallel run.
+    pip->drainUs = pip->size == 1 ? 9 * 24 * 5 / 4 : 9 * 4 * 5 / 4;
     if (pip->size == 1) {
         pip->buffSize = strips[startIndex]->getNumPixels();
         pip->buffer = calloc(pip->buffSize, sizeof(uint32_t));
